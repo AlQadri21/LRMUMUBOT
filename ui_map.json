@@ -1,0 +1,107 @@
+{
+  "game": {
+    "package": "com.linecorp.LGRGS",
+    "version": "12.4.4",
+    "resolution_landscape": [2340, 1080],
+    "resolution_portrait": [1080, 2340],
+    "dpi": 400,
+    "adb_device": "127.0.0.1:16416"
+  },
+  "common": {
+    "back_top_left": [155, 55],
+    "skip_cutscene": [1875, 55],
+    "dialog_ok_center": [1170, 815],
+    "dialog_ok_right": [1320, 815],
+    "dialog_ok_mid_right": [1320, 725],
+    "dialog_ok_mid_center": [1170, 725],
+    "popup_close_x_standard": [1835, 75]
+  },
+  "login_flow": {
+    "storage_ok": [1780, 612],
+    "guest_login_vpn": [1170, 965],
+    "terms_portrait_checkboxes": [[1002, 395], [1002, 782], [1002, 978]],
+    "terms_portrait_agree": [415, 1168],
+    "language_ok": [1170, 845],
+    "download_ok": [1660, 930]
+  },
+  "lobby": {
+    "profile": [250, 95],
+    "news": [455, 95],
+    "buff": [575, 95],
+    "booster": [685, 95],
+    "main_stage": [1170, 315],
+    "gacha": [1540, 210],
+    "quest": [2160, 175],
+    "event_7d": [2160, 315],
+    "my_team": [585, 955],
+    "upgrade": [780, 955],
+    "collect": [975, 955],
+    "shop": [1170, 955],
+    "friends": [1365, 955],
+    "mission": [1560, 955],
+    "giftbox": [1750, 955],
+    "settings": [1905, 995]
+  },
+  "event_7d_attendance": {
+    "open_from_lobby": [2160, 315],
+    "close_x": [1890, 80],
+    "claim_confirm_ok": [1170, 815],
+    "days": {
+      "day_1_5_tickets": [830, 895],
+      "day_2_5_tickets": [990, 895],
+      "day_3_10_tickets": [1150, 895],
+      "day_4_10_tickets": [1310, 895],
+      "day_5_10_tickets": [1470, 895],
+      "day_6_10_tickets": [1630, 895],
+      "day_7_15_tickets": [1790, 895]
+    }
+  },
+  "giftbox": {
+    "open_from_lobby": [1750, 955],
+    "first_gift_accept": [1675, 515],
+    "accept_all": [1630, 930],
+    "confirm_ok": [1170, 725],
+    "close_x": [1815, 75]
+  },
+  "main_stage": {
+    "valley_of_wind_stage_1_initial": [1450, 735],
+    "valley_of_wind_stage_1_with_stage2": [1395, 650],
+    "prep_item_meteor": [585, 720],
+    "prep_start": [1170, 950]
+  },
+  "battle": {
+    "item_slot_1": [185, 90],
+    "pause": [2160, 80],
+    "missile": [495, 940],
+    "ranger_slots": [
+      [765, 945],
+      [965, 945],
+      [1170, 945],
+      [1370, 945],
+      [1575, 945]
+    ],
+    "mineral_upgrade": [1825, 940]
+  },
+  "gacha": {
+    "tab_rangers": [1600, 165],
+    "tab_gear": [1820, 165],
+    "pull_1x": [745, 905],
+    "pull_multi": [1125, 905],
+    "mileage_shop": [1860, 60],
+    "skip_animation": [2100, 990],
+    "summary_ok": [860, 965]
+  },
+  "mission_and_pass": {
+    "tab_daily": [640, 175],
+    "tab_weekly": [980, 175],
+    "tab_special": [1320, 175],
+    "tab_pass": [1680, 175]
+  },
+  "settings": {
+    "tab_notice": [715, 180],
+    "tab_game": [1010, 180],
+    "tab_alert": [1310, 180],
+    "tab_account": [1615, 180],
+    "close_x": [1835, 115]
+  }
+}

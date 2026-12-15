@@ -1,9 +1,10 @@
 param(
-    [ValidateSet("menu", "backup", "restore", "claim7d", "gacha1x", "capture", "status", "setup2vm", "launchall")]
+    [ValidateSet("menu", "backup", "restore", "claim7d", "gacha1x", "capture", "status", "setup2vm", "launchall", "resetguest")]
     [string]$Action = "menu",
     [string]$CharName = "",
     [string]$Device = "",
-    [switch]$AllRunning
+    [switch]$AllRunning,
+    [switch]$Yes
 )
 
 $ErrorActionPreference = "Stop"
@@ -17,6 +18,11 @@ $StudyRoot  = $PSScriptRoot
 $ShotDir    = Join-Path $StudyRoot "screenshots"
 $PrefSrc    = "/data/data/com.linecorp.LGRGS/shared_prefs/_LINE_COCOS_PREF_KEY.xml"
 $GamePkg    = "com.linecorp.LGRGS"
+# Data eksternal (aset unduhan game) di Storage. Saat reset, folder ini
+# di-rename dulu supaya pm clear tidak ikut menghapus asetnya, lalu
+# di-rename balik sebelum game dibuka lagi.
+$ExtData    = "/sdcard/Android/data/com.linecorp.LGRGS"
+$ExtDataBak = "/sdcard/Android/data/com.linecorp.LGRGS_bak_reset"
 
 New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null
 New-Item -ItemType Directory -Force -Path $ShotDir | Out-Null
@@ -58,35 +64,64 @@ function Get-RunningDevices {
     return $running
 }
 
+# MuMuManager tahu VM aktif, tapi adb belum tentu tersambung ke portnya
+# ("device '127.0.0.1:16416' not found"). Sambungkan dulu sebelum aksi apa pun.
+function Connect-AdbDevice([string]$dev) {
+    $ErrorActionPreference = "Continue"
+    for ($try = 0; $try -lt 10; $try++) {
+        & $AdbPath connect $dev 2>$null | Out-Null
+        $state = (& $AdbPath -s $dev get-state 2>$null | Out-String).Trim()
+        if ($state -eq "device") { return $true }
+        Start-Sleep -Seconds 1
+    }
+    return $false
+}
+
 function Select-TargetVMs([switch]$AllowAll) {
     $running = @(Get-RunningDevices)
-    if ($running.Count -le 1 -or $AllRunning) { return $running }
-
-    Write-Host "`nEmulator yang sedang aktif:" -ForegroundColor Cyan
-    for ($i = 0; $i -lt $running.Count; $i++) {
-        Write-Host ("  [{0}] VM {1} - {2} ({3})" -f ($i + 1), $running[$i].Index, $running[$i].Name, $running[$i].Device)
-    }
-    if ($AllowAll) {
-        Write-Host ("  [A] SEMUA ({0} emulator sekaligus secara PARALEL)" -f $running.Count) -ForegroundColor Green
-        $pick = Read-Host "Pilih target (1-$($running.Count) atau A untuk semua)"
-        if ($pick -eq "A" -or $pick -eq "a" -or [string]::IsNullOrWhiteSpace($pick)) {
-            return $running
-        }
+    $targets = $null
+    if ($running.Count -le 1 -or $AllRunning) {
+        $targets = $running
     } else {
-        $pick = Read-Host "Pilih target (1-$($running.Count))"
+        Write-Host "`nEmulator yang sedang aktif:" -ForegroundColor Cyan
+        for ($i = 0; $i -lt $running.Count; $i++) {
+            Write-Host ("  [{0}] VM {1} - {2} ({3})" -f ($i + 1), $running[$i].Index, $running[$i].Name, $running[$i].Device)
+        }
+        if ($AllowAll) {
+            Write-Host ("  [A] SEMUA ({0} emulator sekaligus secara PARALEL)" -f $running.Count) -ForegroundColor Green
+            $pick = Read-Host "Pilih target (1-$($running.Count) atau A untuk semua)"
+            if ($pick -eq "A" -or $pick -eq "a" -or [string]::IsNullOrWhiteSpace($pick)) {
+                $targets = $running
+            }
+        } else {
+            $pick = Read-Host "Pilih target (1-$($running.Count))"
+        }
+        if ($null -eq $targets -and $pick -match '^\d+$') {
+            $idx = [int]$pick
+            if ($idx -ge 1 -and $idx -le $running.Count) {
+                $targets = @($running[$idx - 1])
+            }
+        }
+        if ($null -eq $targets) { $targets = @($running[0]) }
     }
-    if ($pick -match '^\d+$') {
-        $idx = [int]$pick
-        if ($idx -ge 1 -and $idx -le $running.Count) {
-            return @($running[$idx - 1])
+    foreach ($vm in $targets) {
+        if (-not (Connect-AdbDevice $vm.Device)) {
+            Write-Host ("[PERINGATAN] adb tidak bisa menyambung ke VM {0} ({1}). Pastikan emulator selesai booting." -f $vm.Index, $vm.Device) -ForegroundColor Yellow
         }
     }
-    return @($running[0])
+    return $targets
 }
 
 function Invoke-Adb([string]$dev, [string[]]$adbArgs) {
+    # adb dan perintah shell di dalamnya sering menulis info/peringatan ke
+    # stderr (mis. ringkasan pull, "Device tun0 does not exist"). Dengan
+    # ErrorActionPreference Stop itu jadi error PowerShell yang menghentikan
+    # alur, padahal bukan kegagalan. Stderr dibuang di sini; berhasil atau
+    # tidaknya perintah tetap diverifikasi pemanggil (cek folder, hash,
+    # tulisan Success, file hasil), bukan dari stderr.
+    $ErrorActionPreference = "Continue"
     $allArgs = @("-s", $dev) + $adbArgs
-    return & $AdbPath @allArgs
+    return & $AdbPath @allArgs 2>$null
 }
 
 function Tap([string]$dev, [int]$x, [int]$y, [int]$waitMs = 1500) {
@@ -95,6 +130,9 @@ function Tap([string]$dev, [int]$x, [int]$y, [int]$waitMs = 1500) {
 }
 
 function Save-Screen([string]$dev, [string]$localPath) {
+    # Hapus tangkapan lama dulu: kalau pull gagal, pemanggil tidak boleh
+    # membaca screenshot basi seolah itu layar sekarang.
+    Remove-Item $localPath -Force -ErrorAction SilentlyContinue
     Invoke-Adb $dev @("shell", "screencap", "-p", "/sdcard/_lr_tool_cap.png") | Out-Null
     Invoke-Adb $dev @("pull", "/sdcard/_lr_tool_cap.png", $localPath) | Out-Null
 }
@@ -224,14 +262,14 @@ function Invoke-Claim7DParallel($targets) {
     $worker = {
         param($adb, $dev, $vmIdx, $shotDir)
         Add-Type -AssemblyName System.Drawing
-        function T($x, $y, $ms) { & $adb -s $dev shell input tap $x $y | Out-Null; Start-Sleep -Milliseconds $ms }
+        function T($x, $y, $ms) { & $adb -s $dev shell input tap $x $y 2>$null | Out-Null; Start-Sleep -Milliseconds $ms }
 
         Write-Output "[VM $vmIdx] 1) Membuka menu 7D..."
         T 2160 315 3000
 
         $cap = Join-Path $shotDir ("_tmp_7d_vm{0}.png" -f $vmIdx)
-        & $adb -s $dev shell screencap -p /sdcard/_lr_7d.png | Out-Null
-        & $adb -s $dev pull /sdcard/_lr_7d.png $cap | Out-Null
+        & $adb -s $dev shell screencap -p /sdcard/_lr_7d.png 2>$null | Out-Null
+        & $adb -s $dev pull /sdcard/_lr_7d.png $cap 2>$null | Out-Null
 
         $img = [System.Drawing.Bitmap]::FromFile($cap)
         $xs = @(830, 990, 1150, 1310, 1470, 1630, 1790)
@@ -287,7 +325,7 @@ function Invoke-Gacha1xParallel($targets) {
     $ts = Get-Date -Format "yyyyMMdd_HHmmss"
     $worker = {
         param($adb, $dev, $vmIdx, $shotDir, $stamp)
-        function T($x, $y, $ms) { & $adb -s $dev shell input tap $x $y | Out-Null; Start-Sleep -Milliseconds $ms }
+        function T($x, $y, $ms) { & $adb -s $dev shell input tap $x $y 2>$null | Out-Null; Start-Sleep -Milliseconds $ms }
 
         Write-Output "[VM $vmIdx] Membuka GACHA -> 1x Tiket -> OK -> Skip animasi..."
         T 1540 210 3000
@@ -296,8 +334,8 @@ function Invoke-Gacha1xParallel($targets) {
         T 2100 990 3000
 
         $outPng = Join-Path $shotDir ("gacha_1x_VM{0}_{1}.png" -f $vmIdx, $stamp)
-        & $adb -s $dev shell screencap -p /sdcard/_lr_gacha.png | Out-Null
-        & $adb -s $dev pull /sdcard/_lr_gacha.png $outPng | Out-Null
+        & $adb -s $dev shell screencap -p /sdcard/_lr_gacha.png 2>$null | Out-Null
+        & $adb -s $dev pull /sdcard/_lr_gacha.png $outPng 2>$null | Out-Null
         Write-Output "[VM $vmIdx] Hasil tersimpan: $outPng"
     }
 
@@ -336,9 +374,13 @@ function Show-Status {
         $color = if ($vm.Running) { "Green" } else { "DarkGray" }
         Write-Host ("  VM {0} | {1,-16} | Android {2,-4} | {3}" -f $vm.Index, $vm.Name, $vm.AndroidVersion, $stateText) -ForegroundColor $color
         if ($vm.Running -and $vm.Device) {
-            $vpn = (Invoke-Adb $vm.Device @("shell", "ip addr show tun0") 2>&1 | Select-String "inet " | Out-String).Trim()
+            if (-not (Connect-AdbDevice $vm.Device)) {
+                Write-Host "         -> ADB TIDAK TERSAMBUNG (emulator belum selesai booting?)" -ForegroundColor Yellow
+                continue
+            }
+            $vpn = (Invoke-Adb $vm.Device @("shell", "ip addr show tun0 2>/dev/null") | Select-String "inet " | Out-String).Trim()
             $vpnTxt = if ($vpn) { "VPN AKTIF" } else { "VPN MATI" }
-            $rootId = (Invoke-Adb $vm.Device @("shell", "su -c id") 2>&1 | Out-String).Trim()
+            $rootId = (Invoke-Adb $vm.Device @("shell", "su -c id 2>/dev/null") | Out-String).Trim()
             $rootTxt = if ($rootId -match "uid=0") { "ROOT ON" } else { "ROOT OFF" }
             Write-Host ("         -> {0} | {1}" -f $vpnTxt, $rootTxt) -ForegroundColor Gray
         }
@@ -403,6 +445,232 @@ function Launch-AllAndroid12 {
     & $MgrPath control -v $idxList launch | Out-Null
 }
 
+# === Action 9: Reset Data + Guest Login ===
+# Urutan resetnya persis cara manual: folder Storage/Android/data/<pkg>
+# di-rename dulu (aset unduhan selamat), data aplikasi dihapus (pm clear),
+# folder di-rename balik, baru game dibuka dan guest login otomatis.
+function Test-RemoteDir([string]$dev, [string]$path) {
+    $out = (Invoke-Adb $dev @("shell", "su -c '[ -d $path ] && echo YES || echo NO'") | Out-String).Trim()
+    return ($out -match "YES")
+}
+
+function Move-RemoteDir([string]$dev, [string]$src, [string]$dst) {
+    Invoke-Adb $dev @("shell", "su -c 'mv $src $dst'") | Out-Null
+    Start-Sleep -Milliseconds 500
+    return ((Test-RemoteDir $dev $dst) -and (-not (Test-RemoteDir $dev $src)))
+}
+
+function Get-PixelSafe($img, [int]$x, [int]$y) {
+    if ($x -lt 0 -or $y -lt 0 -or $x -ge $img.Width -or $y -ge $img.Height) { return $null }
+    return $img.GetPixel($x, $y)
+}
+
+function Test-GreenBtn($c) { return ($null -ne $c -and $c.G -gt 150 -and $c.R -lt 80 -and $c.B -lt 120) }
+function Test-CyanBtn($c)  { return ($null -ne $c -and $c.G -gt 140 -and $c.B -gt 140 -and $c.R -lt 80) }
+function Test-BlueBtn($c)  { return ($null -ne $c -and $c.B -gt 180 -and $c.R -lt 80) }
+
+# Kenali layar dari titik warna yang diukur di screenshot repo (2340x1080,
+# Terms portrait 1080x2340). Urutan cek penting: tombol OK hijau bahasa,
+# nickname, dan download posisinya berdekatan, dibedakan titik probenya.
+function Get-ScreenState($img) {
+    if ($img.Width -lt $img.Height) {
+        if (Test-GreenBtn (Get-PixelSafe $img 100 100)) { return "terms" }
+        return "unknown"
+    }
+    if ((Test-GreenBtn (Get-PixelSafe $img 1540 930)) -and (Test-CyanBtn (Get-PixelSafe $img 1280 930))) { return "download" }
+    if (Test-GreenBtn (Get-PixelSafe $img 1050 885)) { return "language" }
+    if ((Test-GreenBtn (Get-PixelSafe $img 1210 785)) -and (Test-CyanBtn (Get-PixelSafe $img 900 815))) { return "guestconfirm" }
+    if (Test-GreenBtn (Get-PixelSafe $img 1050 785)) { return "nickname" }
+    if ((Test-GreenBtn (Get-PixelSafe $img 700 720)) -and (Test-BlueBtn (Get-PixelSafe $img 1600 720))) { return "login" }
+    $dlg = Get-PixelSafe $img 500 612
+    $bg  = Get-PixelSafe $img 200 200
+    if ($null -ne $dlg -and $null -ne $bg -and
+        $dlg.R -ge 40 -and $dlg.R -le 90 -and
+        [Math]::Abs($dlg.R - $dlg.G) -lt 12 -and [Math]::Abs($dlg.R - $dlg.B) -lt 12 -and
+        $bg.R -lt 20 -and $bg.G -lt 20 -and $bg.B -lt 20) { return "storage" }
+    return "unknown"
+}
+
+function Invoke-GuestLoginFlow($vm) {
+    $dev = $vm.Device
+    $tmpShot = Join-Path $ShotDir ("_tmp_reset_vm{0}.png" -f $vm.Index)
+    $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
+    $attempts = @{}
+    $maxAttempts = @{ storage = 3; login = 3; guestconfirm = 3; terms = 2; language = 3; download = 3; nickname = 4 }
+    $nicknameDone = $false
+    $unknownStreak = 0
+    $lastState = "unknown"
+    $deadline = (Get-Date).AddSeconds(240)
+
+    Write-Host "  Guest login otomatis (pantau layar, maks 4 menit)..." -ForegroundColor Cyan
+    while ((Get-Date) -lt $deadline) {
+        Save-Screen $dev $tmpShot
+        if (-not (Test-Path $tmpShot)) { Start-Sleep -Seconds 3; continue }
+        try {
+            $img = [System.Drawing.Bitmap]::FromFile($tmpShot)
+            try { $state = Get-ScreenState $img } finally { $img.Dispose() }
+        } catch {
+            # Screenshot rusak/terpotong bukan alasan menghentikan alur,
+            # tunggu sebentar lalu tangkap ulang.
+            Start-Sleep -Seconds 2
+            continue
+        }
+
+        if ($state -eq "unknown") {
+            $unknownStreak++
+            # Sesudah nickname, layar berikutnya tutorial: tidak dikenal
+            # beberapa kali berturut-turut berarti alur login selesai.
+            if ($nicknameDone -and $unknownStreak -ge 6) {
+                $finalShot = Join-Path $ShotDir ("resetguest_VM{0}_{1}_final.png" -f $vm.Index, $stamp)
+                Copy-Item $tmpShot $finalShot -Force
+                Write-Host "[BERHASIL] Guest login selesai, game sudah masuk layar sesudah nickname." -ForegroundColor Green
+                Write-Host "  Screenshot akhir: $finalShot" -ForegroundColor Green
+                return $true
+            }
+            Start-Sleep -Milliseconds 2500
+            continue
+        }
+        $unknownStreak = 0
+        $lastState = $state
+        if (-not $attempts.ContainsKey($state)) { $attempts[$state] = 0 }
+        $attempts[$state]++
+        if ($attempts[$state] -gt $maxAttempts[$state]) { break }
+
+        switch ($state) {
+            "storage" {
+                Write-Host "  Layar popup storage terms -> OK" -ForegroundColor Gray
+                Tap $dev 1780 612 3000
+            }
+            "login" {
+                Write-Host "  Layar login -> GUEST Login" -ForegroundColor Gray
+                Tap $dev 1170 965 2500
+            }
+            "guestconfirm" {
+                Write-Host "  Konfirmasi guest -> Log in" -ForegroundColor Gray
+                Tap $dev 1320 815 4000
+            }
+            "terms" {
+                Write-Host "  Terms portrait -> centang 3 kotak -> Agree" -ForegroundColor Gray
+                Tap $dev 1002 395 900
+                Tap $dev 1002 782 900
+                Tap $dev 1002 978 900
+                Tap $dev 415 1168 4000
+            }
+            "language" {
+                Write-Host "  Pilih bahasa (English) -> OK" -ForegroundColor Gray
+                Tap $dev 1170 845 4000
+            }
+            "download" {
+                Write-Host "  Dialog Download New Data -> OK (High-Speed Download & Play)" -ForegroundColor Gray
+                Tap $dev 1660 930 5000
+            }
+            "nickname" {
+                Write-Host "  Set Nickname / konfirmasi -> OK" -ForegroundColor Gray
+                Tap $dev 1170 815 3000
+                $nicknameDone = $true
+            }
+        }
+    }
+
+    $failShot = Join-Path $ShotDir ("resetguest_VM{0}_{1}_gagal_{2}.png" -f $vm.Index, $stamp, $lastState)
+    if (Test-Path $tmpShot) { Copy-Item $tmpShot $failShot -Force }
+    Write-Host "[GAGAL] Guest login berhenti di layar '$lastState'. Screenshot: $failShot" -ForegroundColor Red
+    if ($lastState -eq "login") {
+        Write-Host "  Tombol GUEST tidak muncul biasanya karena VPN mati. Nyalakan VPN lalu jalankan menu 9 lagi (resetnya aman diulang)." -ForegroundColor Yellow
+    }
+    return $false
+}
+
+function Invoke-ResetGuestSingle($vm) {
+    $dev = $vm.Device
+    Write-Host ("`n=== RESET DATA + GUEST LOGIN VM {0} ({1} | {2}) ===" -f $vm.Index, $vm.Name, $dev) -ForegroundColor Cyan
+    Write-Host "  1) Rename $ExtData -> ..._bak_reset (aset unduhan disimpan)" -ForegroundColor Gray
+    Write-Host "  2) Hapus data aplikasi (pm clear $GamePkg)" -ForegroundColor Gray
+    Write-Host "  3) Rename folder balik, buka game, guest login otomatis" -ForegroundColor Gray
+    Write-Host "  PERINGATAN: akun yang sedang login di VM ini hilang kalau belum dibackup (menu 1)." -ForegroundColor Yellow
+    if (-not (Connect-AdbDevice $dev)) {
+        Write-Host "[GAGAL] adb tidak bisa menyambung ke $dev, reset tidak dijalankan. Pastikan emulator selesai booting." -ForegroundColor Red
+        return
+    }
+    $vpn = (Invoke-Adb $dev @("shell", "ip addr show tun0 2>/dev/null") | Select-String "inet " | Out-String).Trim()
+    if (-not $vpn) {
+        Write-Host "  VPN MATI: tombol GUEST Login kemungkinan tidak muncul di layar login." -ForegroundColor Yellow
+    }
+    if (-not $Yes) {
+        $confirm = Read-Host "Ketik RESET untuk lanjut (selain itu batal)"
+        if ($confirm -ne "RESET") { Write-Host "Dibatalkan." -ForegroundColor Yellow; return }
+    }
+
+    Invoke-Adb $dev @("shell", "am force-stop $GamePkg") | Out-Null
+    Start-Sleep -Seconds 1
+
+    $extExists = Test-RemoteDir $dev $ExtData
+    $bakExists = Test-RemoteDir $dev $ExtDataBak
+    if ($extExists -and $bakExists) {
+        Write-Host "[GAGAL] Folder asli DAN folder _bak_reset sama-sama ada. Tidak disentuh, cek manual dulu mana aset yang benar." -ForegroundColor Red
+        return
+    }
+
+    $preserved = $false
+    if ($extExists) {
+        Write-Host "  Rename folder data eksternal..." -ForegroundColor Gray
+        if (-not (Move-RemoteDir $dev $ExtData $ExtDataBak)) {
+            Write-Host "[GAGAL] Rename folder eksternal gagal, data aplikasi TIDAK dihapus." -ForegroundColor Red
+            return
+        }
+        $preserved = $true
+    } elseif ($bakExists) {
+        Write-Host "  Folder _bak_reset sudah ada (sisa proses sebelumnya), dipakai sebagai aset tersimpan." -ForegroundColor Yellow
+        $preserved = $true
+    } else {
+        Write-Host "  Folder data eksternal tidak ada, aset akan diunduh ulang oleh game." -ForegroundColor Yellow
+    }
+
+    $clearOk = $false
+    try {
+        Write-Host "  Hapus data aplikasi (pm clear)..." -ForegroundColor Gray
+        $clearOut = (Invoke-Adb $dev @("shell", "pm clear $GamePkg") | Out-String).Trim()
+        $clearOk = ($clearOut -match "Success")
+        Write-Host "  Hasil pm clear: $clearOut" -ForegroundColor Gray
+    } catch {
+        Write-Host "[ERROR] pm clear: $_" -ForegroundColor Red
+    }
+
+    if ($preserved) {
+        Write-Host "  Rename folder data eksternal balik..." -ForegroundColor Gray
+        if (Test-RemoteDir $dev $ExtData) {
+            # pm clear kadang membuat ulang folder kosong. Hanya folder
+            # kosong yang boleh disingkirkan, isi tidak pernah ditimpa.
+            $extContents = (Invoke-Adb $dev @("shell", "su -c 'ls -A $ExtData'") | Out-String).Trim()
+            if ([string]::IsNullOrWhiteSpace($extContents)) {
+                Invoke-Adb $dev @("shell", "su -c 'rmdir $ExtData'") | Out-Null
+            } else {
+                Write-Host "[GAGAL] Folder eksternal baru terisi lagi sesudah pm clear, folder _bak_reset TIDAK ditimpa. Gabungkan manual." -ForegroundColor Red
+                return
+            }
+        }
+        if (-not (Move-RemoteDir $dev $ExtDataBak $ExtData)) {
+            Write-Host "[GAGAL] Rename balik gagal. Aset masih aman di $ExtDataBak, rename manual ke nama aslinya." -ForegroundColor Red
+            return
+        }
+    }
+
+    if (-not $clearOk) {
+        Write-Host "[GAGAL] Data aplikasi tidak terhapus, guest login tidak dilanjutkan." -ForegroundColor Red
+        return
+    }
+
+    $prefGone = (Invoke-Adb $dev @("shell", "su -c '[ -e $PrefSrc ] && echo ADA || echo HILANG'") | Out-String).Trim()
+    if ($prefGone -match "ADA") {
+        Write-Host "[PERINGATAN] File sesi akun lama masih ada sesudah pm clear, cek manual sebelum lanjut." -ForegroundColor Yellow
+        return
+    }
+    Write-Host "[BERHASIL] Data aplikasi bersih, aset eksternal utuh. Membuka game..." -ForegroundColor Green
+    Invoke-Adb $dev @("shell", "monkey -p $GamePkg -c android.intent.category.LAUNCHER 1") | Out-Null
+    Start-Sleep -Seconds 8
+    Invoke-GuestLoginFlow $vm | Out-Null
+}
+
 # === Entry Point ===
 if ($Action -ne "menu") {
     switch ($Action) {
@@ -414,6 +682,7 @@ if ($Action -ne "menu") {
         "status"    { Show-Status }
         "setup2vm"  { Setup-DualVM }
         "launchall" { Launch-AllAndroid12 }
+        "resetguest" { foreach ($vm in (Select-TargetVMs -AllowAll)) { Invoke-ResetGuestSingle $vm } }
     }
     exit 0
 }
@@ -432,10 +701,11 @@ while ($true) {
     Write-Host "  [6] Cek Status Semua Emulator, VPN & Root"
     Write-Host "  [7] Siapkan / Clone Emulator ke-2 (Profil Dual-VM Ringan)"
     Write-Host "  [8] Nyalakan Semua Emulator Android 12 Sekaligus"
+    Write-Host "  [9] Reset Data + Guest Login (rename Android/data, hapus data, rename balik)"
     Write-Host "  [0] Keluar"
     Write-Host "======================================================" -ForegroundColor DarkCyan
 
-    $choice = Read-Host "Pilih menu (0-8)"
+    $choice = Read-Host "Pilih menu (0-9)"
     try {
         switch ($choice) {
             "1" { foreach ($vm in (Select-TargetVMs -AllowAll)) { Invoke-BackupSingle $vm "" } }
@@ -446,6 +716,7 @@ while ($true) {
             "6" { Show-Status }
             "7" { Setup-DualVM }
             "8" { Launch-AllAndroid12 }
+            "9" { foreach ($vm in (Select-TargetVMs -AllowAll)) { Invoke-ResetGuestSingle $vm } }
             "0" { Write-Host "Sampai jumpa!" -ForegroundColor Cyan; break }
             default { Write-Host "Pilihan tidak valid." -ForegroundColor Yellow }
         }

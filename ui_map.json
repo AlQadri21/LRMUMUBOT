@@ -19,10 +19,18 @@
   "login_flow": {
     "storage_ok": [1780, 612],
     "guest_login_vpn": [1170, 965],
+    "guest_confirm_login": [1320, 815],
     "terms_portrait_checkboxes": [[1002, 395], [1002, 782], [1002, 978]],
     "terms_portrait_agree": [415, 1168],
     "language_ok": [1170, 845],
-    "download_ok": [1660, 930]
+    "download_ok": [1660, 930],
+    "nickname_ok": [1170, 815]
+  },
+  "reset_data": {
+    "external_data": "/sdcard/Android/data/com.linecorp.LGRGS",
+    "external_data_renamed": "/sdcard/Android/data/com.linecorp.LGRGS_bak_reset",
+    "clear_command": "pm clear com.linecorp.LGRGS",
+    "order": "force-stop -> rename external -> pm clear -> rename back -> launch -> guest login"
   },
   "lobby": {
     "profile": [250, 95],

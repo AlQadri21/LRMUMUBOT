@@ -23,6 +23,18 @@
 | Set Nickname | `screenshots/09_tutorial_start.png` | Nickname otomatis (contoh `9120b21c`) → **OK** → Konfirmasi **OK** → Setup complete **OK**. |
 | Cutscene / Dialog | `screenshots/12_tut_battle_active.png` | Tombol **SKIP** selalu di kanan atas `(1875, 55)`, konfirmasi **OK** di `(1320, 725)`. |
 
+### Reset Data + Guest Login Otomatis (Menu 9 Toolkit)
+
+Untuk mulai akun guest baru tanpa unduh ulang aset, urutannya:
+
+1. `am force-stop com.linecorp.LGRGS`
+2. Rename `Storage/Android/data/com.linecorp.LGRGS` (`/sdcard/Android/data/com.linecorp.LGRGS`) menjadi `com.linecorp.LGRGS_bak_reset` — aset unduhan selamat dari penghapusan data.
+3. Hapus data aplikasi: `pm clear com.linecorp.LGRGS` (sesi akun lama hilang, backup dulu lewat menu 1 bila akunnya mau disimpan).
+4. Rename folder balik ke `com.linecorp.LGRGS`.
+5. Buka game, lalu guest login otomatis: popup storage OK → GUEST Login → Log in → Terms portrait (3 centang + Agree) → bahasa OK → dialog download OK bila muncul → Set Nickname OK. Layar dikenali dari titik warna screenshot referensi, bukan tap buta berurutan; berhenti sesudah nickname (masuk tutorial) dengan screenshot akhir di `screenshots/resetguest_*.png`.
+
+Pengaman: folder asli dan `_bak_reset` sama-sama ada = berhenti tanpa menyentuh apa pun; `_bak_reset` saja yang ada = sisa proses sebelumnya, dipakai sebagai aset tersimpan; folder kosong yang dibuat ulang `pm clear` disingkirkan sebelum rename balik, folder terisi tidak pernah ditimpa. VPN harus aktif agar tombol GUEST Login muncul. CLI: `lr_toolkit.ps1 -Action resetguest` (tambah `-Yes` untuk melewati konfirmasi ketik `RESET`).
+
 ---
 
 ## 2. Mekanisme Battle (`2340×1080`)
